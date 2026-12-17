@@ -1,5 +1,8 @@
+"""Structured output: JSON, YAML and HTML rendering."""
+
 import json
-from typing import Dict, Any
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 try:
     import yaml
@@ -7,27 +10,34 @@ try:
 except ImportError:
     HAS_YAML = False
 
+# The Jinja2 template ships inside the package, so HTML output works no matter
+# which directory the tool is run from (the old default of "." only worked
+# from the repository root).
+_PACKAGE_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = _PACKAGE_DIR.parent
+
 
 def prepare_structured_output(
     domain: str,
     url_full: str,
     chain_info: list,
     cipher_used: str,
+    protocol: str,
     conn_time: float,
     ip_address: str,
     handshake_data: dict,
     alerts: list,
     ephemeral: bool,
-    ocsp_responses: list
+    trust_status: str,
+    ocsp_responses: Optional[list] = None,
 ) -> Dict[str, Any]:
-    """
-    Prepare a structured output dictionary with all analysis details.
-    """
+    """Build the serialisable results dictionary for one target."""
     return {
         "Connection": {
             "Domain": domain,
             "URL": url_full,
             "ServerIP": ip_address,
+            "TLSVersion": protocol,
             "CipherUsed": cipher_used,
             "ConnectionTimeSec": conn_time,
             "EphemeralDetected": ephemeral,
@@ -37,56 +47,55 @@ def prepare_structured_output(
             {"Stage": label, "Direction": info["direction"], "Status": info["status"]}
             for label, info in handshake_data.items()
         ],
-        "OCSP": ocsp_responses,
+        "OCSP": ocsp_responses or [],
         "Security": alerts,
-        "TrustStatus": "Unknown (no get_verify_result())"
+        "TrustStatus": trust_status,
     }
 
 
 def output_as_json(data: Dict[str, Any]) -> str:
-    """
-    Return a JSON-formatted string of the analysis data.
-    """
+    """Return the analysis data as a JSON string."""
     return json.dumps(data, indent=4, ensure_ascii=False)
 
 
 def output_as_yaml(data: Dict[str, Any]) -> str:
-    """
-    Return a YAML-formatted string of the analysis data.
-    """
+    """Return the analysis data as a YAML string."""
     if not HAS_YAML:
         raise RuntimeError("PyYAML is not installed. Cannot output YAML.")
-    return yaml.dump(data, sort_keys=False)
+    return yaml.dump(data, sort_keys=False, allow_unicode=True)
 
 
 def output_as_html(
     data: Dict[str, Any],
-    template_path: str = ".",
-    template_name: str = "report_template.html"
+    template_path: Optional[str] = None,
+    template_name: str = "report_template.html",
 ) -> str:
-    """
-    Render an HTML report from the analysis data using a Jinja2 template.
+    """Render an HTML report from the analysis data using a Jinja2 template.
 
-    The function supports both single and bulk results. For bulk results,
-    data should contain a key "BulkResults" that is a list of analysis dictionaries.
+    Supports single and bulk results; bulk results carry a ``BulkResults`` key.
+    The template is looked up inside the package first, then at the repository
+    root, then in the current directory.
     """
     try:
         from jinja2 import Environment, FileSystemLoader, select_autoescape
-    except ImportError:
-        raise RuntimeError("Jinja2 is required for HTML output. Install it via pip.")
+    except ImportError as exc:
+        raise RuntimeError("Jinja2 is required for HTML output. Install it via pip.") from exc
 
-    # Wrap single result in a list if necessary.
     bulk_results = data.get("BulkResults") or [data]
 
+    search_path: List[str] = [str(_PACKAGE_DIR), str(_REPO_ROOT), "."]
+    if template_path:
+        search_path.insert(0, template_path)
+
     env = Environment(
-        loader=FileSystemLoader(template_path),
-        autoescape=select_autoescape(['html', 'xml'])
+        loader=FileSystemLoader(search_path),
+        autoescape=select_autoescape(["html", "xml"]),
     )
     try:
         template = env.get_template(template_name)
-    except Exception as e:
+    except Exception as exc:
         raise RuntimeError(
-            f"Template '{template_name}' not found in search path: {template_path}"
-        ) from e
+            f"Template '{template_name}' not found in search path: {search_path}"
+        ) from exc
 
     return template.render(bulk_results=bulk_results)

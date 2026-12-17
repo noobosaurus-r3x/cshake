@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cshake"
+version = "0.2.0"
+description = "Command-line TLS handshake analysis: certificate inspection, OCSP/CRL revocation, ephemeral-key detection, JSON/YAML/HTML output."
+readme = "README.md"
+requires-python = ">=3.13"
+license = { file = "LICENSE" }
+authors = [{ name = "noobosaurus-r3x" }]
+keywords = ["tls", "ssl", "security", "certificate", "handshake", "ocsp", "crl"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+    "Topic :: System :: Networking :: Monitoring",
+]
+dependencies = [
+    "cryptography>=42",
+    "requests>=2.25",
+    "rich>=13",
+    "jinja2>=3",
+    "PyYAML>=6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "pytest-cov>=4"]
+
+[project.urls]
+Homepage = "https://github.com/noobosaurus-r3x/cshake"
+Issues = "https://github.com/noobosaurus-r3x/cshake/issues"
+
+[project.scripts]
+cshake = "cshake.main:main"
+
+[tool.setuptools]
+packages = ["cshake"]
+
+[tool.setuptools.package-data]
+cshake = ["report_template.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
