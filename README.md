@@ -1,7 +1,7 @@
 # cshake
 
 **A minimal yet practical command-line tool for advanced TLS handshake analysis.**
-cshake performs in-depth certificate inspection, dual revocation checks (OCSP and CRL), ephemeral key detection, and real-time or single-shot TLS stage logging via cURL. It also exposes machine-readable JSON/YAML/HTML outputs for automation or integration.
+cshake performs in-depth certificate inspection, dual revocation checks (OCSP and CRL), ephemeral key detection, optional trust verification, and real-time or single-shot TLS stage logging via cURL. It also exposes machine-readable JSON/YAML/HTML output for automation or integration.
 
 > **Note:** This tool is designed to be lightweight and practical—it does not replace more comprehensive scanners (e.g., sslyze) but offers a unique, interactive view of TLS handshakes.
 
@@ -15,8 +15,9 @@ cshake performs in-depth certificate inspection, dual revocation checks (OCSP an
 4. [Installation](#installation)
 5. [Usage](#usage)
 6. [Examples](#examples)
-7. [Limitations](#limitations)
-8. [License](#license)
+7. [Development](#development)
+8. [Limitations](#limitations)
+9. [License](#license)
 
 ---
 
@@ -24,23 +25,27 @@ cshake performs in-depth certificate inspection, dual revocation checks (OCSP an
 
 - **TLS Handshake Analysis**
   - Single-shot or real-time cURL handshake analysis (e.g., Client Hello, Server Hello, etc.).
-  - PyOpenSSL-based retrieval of the certificate chain, including leaf, intermediates, and the selected cipher.
+  - Standard-library `ssl` retrieval of the full certificate chain (leaf, intermediates) and the negotiated protocol and cipher. No pyOpenSSL dependency.
 
 - **Security Checks**
-  - Detection of weak ciphers (RC4, DES, MD5, etc.).
-  - Hostname validation (checks against CN and SAN).
-  - Certificate expiration warnings (especially if within 30 days).
-  - Dual revocation checks: Basic OCSP verification **and** CRL queries.
+  - Detection of weak ciphers (RC4, DES/3DES, MD5, NULL, EXPORT, anonymous, etc.).
+  - Obsolete protocol detection (SSLv3, TLS 1.0/1.1).
+  - Hostname validation against the certificate SAN (falling back to CN only when no SAN is present), with RFC 6125 wildcard matching.
+  - Certificate expiration warnings (UTC-aware, flagged within 30 days).
+  - Dual revocation checks: OCSP verification **and** CRL queries.
+
+- **Trust Verification (optional)**
+  - With `--verify`, the chain and hostname are validated against the system trust store and the result is reported (trusted / not trusted and why).
 
 - **Ephemeral Key Detection**
-  - Identifies modern key exchange protocols such as ECDHE, DHE, X25519, and others.
+  - Identifies forward-secret key exchange (ECDHE, DHE, X25519, X448, and every TLS 1.3 suite), from either the cURL trace or the negotiated cipher.
 
 - **Output Flexibility**
   - Rich, interactive console output with tables and animations (powered by Rich).
-  - Structured output in JSON, YAML, or HTML for CI pipelines or integration.
+  - Structured output in JSON, YAML, or HTML for CI pipelines or integration. Status messages go to stderr, so the structured payload on stdout stays clean and pipeable.
 
 - **ASCII Visualization**
-  - Optional step-by-step ASCII animation of the handshake stages (when not in real-time mode).
+  - Optional step-by-step animation of the handshake stages (when not in real-time mode).
 
 ---
 
@@ -48,39 +53,30 @@ cshake performs in-depth certificate inspection, dual revocation checks (OCSP an
 
 cshake supports various professional use cases:
 
-- **Cybersecurity & Penetration Testing:**
-  Validates TLS configurations, detects weak ciphers, identifies expired certificates, and analyzes certificate chains to reveal misconfigurations or vulnerabilities.
-
-- **IT Operations & System Administration:**
-  Audits TLS settings on critical services, verifies certificate status, and ensures secure communication configurations across infrastructure.
-
-- **OSINT & Incident Response:**
-  Collects and analyzes TLS handshake data to aid investigations, validates digital certificates, and tracks anomalies within certificate chains.
-
-- **Compliance & Certificate Management:**
-  Monitors certificate expirations and revocation statuses (via OCSP and CRL) to maintain adherence to security standards and manage the certificate lifecycle.
-
-- **Education & Research:**
-  Visualizes TLS handshakes, certificate validations, and security checks, offering structured outputs for training sessions and academic studies.
+- **Cybersecurity & Penetration Testing:** Validates TLS configurations, detects weak ciphers, identifies expired certificates, and analyzes certificate chains to reveal misconfigurations.
+- **IT Operations & System Administration:** Audits TLS settings on critical services, verifies certificate status, and ensures secure communication configurations across infrastructure.
+- **OSINT & Incident Response:** Collects and analyzes TLS handshake data to aid investigations and track anomalies within certificate chains.
+- **Compliance & Certificate Management:** Monitors certificate expirations and revocation statuses (OCSP and CRL) to maintain adherence to security standards.
+- **Education & Research:** Visualizes TLS handshakes, certificate validations, and security checks, with structured output for training and study.
 
 ---
 
 ## Quick Start
 
-1.**Clone the Repository**
+1. **Clone the Repository**
 
 ```bash
 git clone https://github.com/noobosaurus-r3x/cshake.git
 cd cshake
 ```
 
-2.**Install Dependencies**
+2. **Install Dependencies**
 
 ```bash
 pip install -r requirements.txt
 ```
 
-3.**Run the Script**
+3. **Run the Script**
 
 ```bash
 python3 cshake.py https://example.com
@@ -90,11 +86,16 @@ python3 cshake.py https://example.com
 
 ## Installation
 
-- **Python 3.8+** is recommended.
-- Basic dependencies include: `validators`, `rich`, `pyOpenSSL`, `cryptography`, and `requests`.
-- For YAML output, install `PyYAML`; for HTML output, install `Jinja2`.
+- **Python 3.13+** is required. cshake retrieves the full peer certificate chain through the standard-library `ssl` module (`SSLSocket.get_unverified_chain()`), which is available from Python 3.13 onward. This replaces the previous pyOpenSSL dependency, which broke against recent `cryptography` releases.
+- Dependencies: `cryptography`, `requests`, `rich`, `jinja2`, and `PyYAML`.
+- `cURL` must be on `PATH` for the handshake trace; if it is missing, cshake still performs the full `ssl`-based analysis and simply skips the trace.
 
-> **Note:** Ensure you have the necessary development libraries for OpenSSL installed if the compilation of `cryptography` is required.
+Install as a package to get a `cshake` command on your `PATH`:
+
+```bash
+pip install .
+cshake https://example.com
+```
 
 ---
 
@@ -102,40 +103,34 @@ python3 cshake.py https://example.com
 
 ```bash
 python3 cshake.py [OPTIONS] https://your-https-site.com
+# or, if installed as a package:
+cshake [OPTIONS] https://your-https-site.com
 ```
 
-### Required Argument
+### Arguments
 
-- **`url`** (positional): Must be an HTTPS URL (e.g., `https://example.com`).
+- **`url`** (positional): An HTTPS URL (e.g., `https://example.com`). An explicit port is honored (e.g., `https://host:8443`).
+- **`--input-file FILE`**: Analyze one HTTPS URL per line (bulk mode).
 
 ### Key Options
 
-- **`-r`, `--realtime`**
-  Enable real-time TLS handshake tracking via cURL output parsing.
-  
-- **`-v`, `--verbose`**  
-  Display categorized cURL logs (e.g., SSL/TLS details, HTTP details, errors).
-  
-- **`-a`, `--ascii`**  
-  Show an ASCII animation of the final handshake stages (skipped if using `--realtime`).
-  
-- **`--tlsv {1.2,1.3}`**  
-  Force a specific TLS version in the PyOpenSSL handshake.
-  
-- **`-o, --output-format {json,yaml,html}`**  
-  Output the results as JSON, YAML, or HTML. This also suppresses the interactive console output.
-  
-- **`--minimal`**  
-  Display a condensed summary output.
-  
-- **`-h`, `--help`**  
-  Show usage help.
+- **`-r`, `--realtime`** — Stream the TLS handshake trace from cURL in real time (bounded by `--timeout`).
+- **`-v`, `--verbose`** — Display the categorized raw cURL trace (SSL/TLS, HTTP, errors).
+- **`-a`, `--ascii`** — Animate the handshake stages (skipped when `--realtime` is used).
+- **`--tlsv {1.2,1.3}`** — Force a specific TLS version (enforced as both the minimum and maximum).
+- **`--verify`** — Verify the certificate chain and hostname against the system trust store.
+- **`--timeout N`** — Per-connection timeout in seconds (default: 10).
+- **`-f`, `--output-format {json,yaml,html}`** — Emit structured output and suppress the interactive view.
+- **`-o`, `--outfile FILE`** — Write the structured output to a file instead of stdout.
+- **`--minimal`** — Condensed output (summary and certificate chain only).
+- **`-V`, `--version`** — Show the version and exit.
+- **`-h`, `--help`** — Show usage help.
 
 ---
 
 ## Examples
 
-1.**Basic Single-Shot Analysis**
+1. **Basic Single-Shot Analysis**
 
 ```bash
 python3 cshake.py https://example.com
@@ -145,73 +140,62 @@ Displays handshake details, certificate chain, and security alerts.
 
 ![Simple Command](screenshots/screenshot_Google.png)
 
-2.**Real-Time Handshake Tracking with Verbose Output**
+2. **Real-Time Handshake Tracking with Verbose Output**
 
 ```bash
 python3 cshake.py -r -v https://example.com
 ```
 
-Tracks each TLS stage in real-time and displays detailed cURL logs.
-
 ![RealTime and Verbose](screenshots/screenshot_Google_r_v.png)
 
-3.**ASCII Animation**
+3. **Trust Verification**
 
 ```bash
-python3 cshake.py https://example.com --ascii
+python3 cshake.py https://example.com --verify
 ```
 
-Animates the handshake stages (if not in real-time mode).
-
-4.**Structured Output**
-
-- **HTML Output:**
+4. **Structured Output**
 
 ```bash
-python3 cshake.py -r -v https://example.com -o html > report.html
+# HTML
+python3 cshake.py https://example.com -f html -o report.html
+
+# YAML
+python3 cshake.py https://example.com -f yaml -o report.yaml
+
+# JSON (piped)
+python3 cshake.py https://example.com -f json | jq .Connection
 ```
 
 ![HTML format](screenshots/screenshot_Google_html_com.png)
-
 ![HTML in Browser](screenshots/screenshot_Google_html_browser.png)
-
-- **YAML Output:**
-
-```bash
-python3 cshake.py -r -v https://example.com -o yaml > report.yaml
-```
-
-- **JSON Output:**
-
-```bash
-python3 cshake.py -r -v https://example.com -o json > report.json
-```
-
 ![json format](screenshots/screenshot_Google_json.png)
 
-5.**Bulk Scanning**
-
-Create a file (e.g., `urls.txt`) with one HTTPS URL per line, then run:
+5. **Bulk Scanning**
 
 ```bash
-python3 cshake.py --input-file urls.txt
+python3 cshake.py --input-file urls.txt -f json -o results.json
 ```
+
+---
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest -q
+```
+
+The test suite covers the network-free logic (URL parsing, wildcard/SAN hostname matching, cipher and protocol checks, certificate parsing, expiration, and cURL-trace parsing). Continuous integration runs the tests on every push and pull request (see `.github/workflows/ci.yml`).
 
 ---
 
 ## Limitations
 
-- **Chain Trust Verification:**  
-  The tool does not use `get_verify_result()` for full certificate chain verification; trust status is reported as "Unknown."
-  
-- **OCSP/CRL Checks:**  
-  OCSP queries are basic and may return partial results if the responder does not comply fully. CRL queries are performed only when distribution points are provided.
-  
-- **IPv6 Support:**  
-  Current DNS resolution is primarily IPv4-based.
-  
-- **Parallel Processing:**  
-  The tool targets one URL at a time. For bulk scanning, consider extending the code for asynchronous or parallel processing.
+- **Trust Verification:** `--verify` relies on the host's system trust store. Without it, cshake retrieves and inspects the chain but reports trust as "Not verified".
+- **OCSP/CRL Checks:** OCSP queries are basic (no responder-signature or nonce validation) and may return partial results from non-compliant responders. CRL queries run only when distribution points are present, and downloads are capped at 10 MB.
+- **IPv6 Support:** DNS resolution prefers IPv4 (with an any-family fallback).
+- **Parallel Processing:** URLs are processed sequentially. For large bulk scans, consider parallelizing externally.
 
 ---
 
