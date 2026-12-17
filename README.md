@@ -167,10 +167,6 @@ python3 cshake.py https://example.com -f yaml -o report.yaml
 python3 cshake.py https://example.com -f json | jq .Connection
 ```
 
-![HTML format](screenshots/screenshot_Google_html_com.png)
-![HTML in Browser](screenshots/screenshot_Google_html_browser.png)
-![json format](screenshots/screenshot_Google_json.png)
-
 5. **Bulk Scanning**
 
 ```bash
